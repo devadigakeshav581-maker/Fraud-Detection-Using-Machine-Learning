@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Anti-Fraud Detection</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-matrix"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <div class="nav-bar">
+            <a href="{{ url_for('auth.login') }}">Login</a>
+            <a href="{{ url_for('auth.logout') }}">Logout</a>
+        </div>
+
+        <header>
+            <h1>Anti-Fraud Detection Dashboard</h1>
+            <p>Upload credit card transaction data and detect fraud with ML models</p>
+        </header>
+
+        <div id="alert-area"></div>
+
+        <div class="card">
+            <h2>Upload & Analyze</h2>
+            <form id="upload-form">
+                <div class="form-group">
+                    <label for="file">Transaction CSV File</label>
+                    <input type="file" id="file" name="file" accept=".csv" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="model_type">Detection Algorithm</label>
+                    <select id="model_type" name="model_type">
+                        <optgroup label="Unsupervised (Anomaly Detection)">
+                            <option value="isolation_forest" selected>Isolation Forest (Recommended)</option>
+                            <option value="local_outlier_factor">Local Outlier Factor</option>
+                        </optgroup>
+                        <optgroup label="Supervised (Uses Labels)">
+                            <option value="random_forest">Random Forest</option>
+                            <option value="xgboost">XGBoost</option>
+                        </optgroup>
+                    </select>
+                    <p id="model-hint" class="model-hint"></p>
+                </div>
+
+                <div class="form-group hidden" id="resampling-group">
+                    <label for="resampling_method">Resampling Method (Supervised Only)</label>
+                    <select id="resampling_method" name="resampling_method">
+                        <option value="none">None (Standard Imbalance)</option>
+                        <option value="smote">SMOTE (Oversampling)</option>
+                        <option value="undersampling">Random Undersampling</option>
+                    </select>
+                    <p class="model-hint">Balances classes to improve fraud detection sensitivity.</p>
+                </div>
+
+                <div class="form-group hidden" id="smote-options">
+                    <label for="smote_ratio">SMOTE Ratio (Minority/Majority): <span id="smote-ratio-val">1.0</span></label>
+                    <input type="range" id="smote_ratio" name="smote_ratio" min="0.1" max="1.0" step="0.05" value="1.0" style="width: 100%;">
+                    <p class="model-hint">Target ratio must be higher than current ratio.</p>
+                    <p class="model-hint"><strong>Current Dataset Ratio:</strong> <span id="current-ratio-display">N/A</span></p>
+                    <p id="smote-warning" class="model-hint text-warning hidden">Low oversampling margin: Detection improvement may be limited.</p>
+                </div>
+
+                <div class="form-group hidden" id="threshold-group">
+                    <label for="threshold">Decision Threshold: <span id="threshold-val">0.50</span></label>
+                    <input type="range" id="threshold" name="threshold" min="0.01" max="0.99" step="0.01" value="0.50" style="width: 100%;">
+                    <p class="model-hint">Adjust sensitivity. Higher values reduce false positives but may miss fraud.</p>
+                </div>
+
+                <button type="submit">Analyze Transactions</button>
+            </form>
+        </div>
+
+        <div id="loading-spinner" class="spinner hidden">
+            <div class="spinner-border" role="status">
+                <span class="sr-only">Loading...</span>
+            </div>
+            <p>Processing data and running detection model...</p>
+        </div>
+
+        <div id="results" class="hidden">
+            <div class="card">
+                <h2>Detection Summary 
+                    <span id="model-badge" class="badge unsupervised"></span>
+                    <span id="smote-badge" class="badge smote hidden">SMOTE Applied</span>
+                </h2>
+                <p id="model-info" class="model-hint" style="margin-bottom: 1rem;"></p>
+
+                <div class="stats-grid">
+                    <div class="stat-card danger">
+                        <div class="value" id="detected-fraud-count">0</div>
+                        <div class="label">Detected Fraud</div>
+                    </div>
+                    <div class="stat-card success">
+                        <div class="value" id="detected-legit-count">0</div>
+                        <div class="label">Detected Legit</div>
+                    </div>
+                    <div class="stat-card warning">
+                        <div class="value" id="labeled-fraud-count">0</div>
+                        <div class="label">Labeled Fraud (Ground Truth)</div>
+                    </div>
+                    <div class="stat-card accent">
+                        <div class="value" id="labeled-legit-count">0</div>
+                        <div class="label">Labeled Legit (Ground Truth)</div>
+                    </div>
+                </div>
+
+                <div class="btn-group">
+                    <button id="download-fraud-btn" class="btn-danger">Download Detected Fraud (CSV)</button>
+                    <button id="download-non-fraud-btn" class="btn-secondary">Download Detected Legit (CSV)</button>
+                    <button id="download-pdf-btn" class="btn-secondary">Download PDF Summary</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Model Evaluation (Full Dataset)</h2>
+                <div id="full-metrics" class="metrics-grid"></div>
+                <div id="confusion-matrix"></div>
+            </div>
+
+            <div id="test-metrics-section" class="card hidden">
+                <h2>Hold-out Test Set Evaluation</h2>
+                <p id="split-info" class="model-hint"></p>
+                <div id="test-metrics" class="metrics-grid"></div>
+            </div>
+
+            <div class="charts-row">
+                <div class="card">
+                    <div class="chart-container pie">
+                        <canvas id="fraudChart"></canvas>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="chart-container bar">
+                        <canvas id="classDistChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <div class="charts-row">
+                <div id="feature-importance-section" class="card hidden">
+                    <div class="chart-container bar">
+                        <canvas id="importanceChart"></canvas>
+                    </div>
+                </div>
+                <div id="pr-curve-section" class="card hidden">
+                    <div class="chart-container bar">
+                        <canvas id="prCurveChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Dataset Statistics</h2>
+                <div class="charts-row">
+                    <div>
+                        <h3 style="font-size: 0.95rem; margin-bottom: 0.75rem; color: var(--text-secondary);">Class Summary</h3>
+                        <div id="class-summary-table"></div>
+                    </div>
+                    <div>
+                        <h3 style="font-size: 0.95rem; margin-bottom: 0.75rem; color: var(--text-secondary);">Amount Summary</h3>
+                        <div id="amount-summary-table"></div>
+                    </div>
+                </div>
+                <p style="margin-top: 1rem; color: var(--text-secondary); font-size: 0.9rem;">
+                    Unique Transaction IDs: <strong id="id-unique" style="color: var(--text-primary);">—</strong>
+                </p>
+            </div>
+
+            <div class="card">
+                <h2>Detected Fraud Transaction IDs</h2>
+                <div id="fraud-ids-list" class="fraud-ids"></div>
+            </div>
+
+            <div class="card">
+                <h2>Feature Correlation Heatmap</h2>
+                <div class="chart-container wide">
+                    <canvas id="correlationChart" height="600"></canvas>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Top 10 Features Correlated with Class</h2>
+                <ul id="top-correlations-list" class="correlation-list"></ul>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>

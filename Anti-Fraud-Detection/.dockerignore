@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+venv
+node_modules
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.db
+fraud.db
+temp_uploads/
+static/dist/
+dist/
